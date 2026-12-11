@@ -59,6 +59,43 @@ app.get('/api/secret', requireToken, (req, res) => {
   res.json({ message: 'Welcome in' });
 });
 
+let books = [
+  { id: 1, title: 'Dune', author: 'Frank Herbert' },
+  { id: 2, title: 'Emma', author: 'Jane Austen' }
+];
+let nextId = 3;
+
+app.get('/api/books', (req, res) => {
+  res.json(books);
+});
+
+app.get('/api/books/:id', (req, res) => {
+  const book = books.find((b) => b.id === Number(req.params.id));
+  if (!book) return res.status(404).json({ error: 'Book not found' });
+  res.json(book);
+});
+
+app.post('/api/books', (req, res) => {
+  const book = { id: nextId++, title: req.body.title, author: req.body.author };
+  books.push(book);
+  res.status(201).json(book);
+});
+
+app.put('/api/books/:id', (req, res) => {
+  const book = books.find((b) => b.id === Number(req.params.id));
+  if (!book) return res.status(404).json({ error: 'Book not found' });
+  book.title = req.body.title;
+  book.author = req.body.author;
+  res.json(book);
+});
+
+app.delete('/api/books/:id', (req, res) => {
+  const i = books.findIndex((b) => b.id === Number(req.params.id));
+  if (i === -1) return res.status(404).json({ error: 'Book not found' });
+  books.splice(i, 1);
+  res.status(204).send();
+});
+
 app.get('/signup', (req, res) => {
   res.send(`
     <form method="POST" action="/signup">
