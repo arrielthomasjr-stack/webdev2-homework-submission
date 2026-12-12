@@ -100,6 +100,10 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
   
-app.listen(3003, () => {
+app.listen(3003, (err) => {
+  if (err) {
+    console.error('Server failed to start:', err.message);
+    return;
+  }
   console.log('Server listening on http://localhost:3003');
 });
