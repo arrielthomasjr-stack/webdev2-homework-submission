@@ -62,6 +62,10 @@ app.get('/api/secret', requireToken, (req, res) => {
   res.json({ message: 'Welcome in' });
 });
 
+app.get('/boom', (req, res) => {
+  throw new Error('Boom: demonstration failure');
+});
+
 app.get('/signup', (req, res) => {
   res.send(`
     <form method="POST" action="/signup">
@@ -85,6 +89,15 @@ app.get('/parse', (req, res) => {
  } catch (err) {
    res.send('Apologies: ' + err.message);
  } 
+});
+
+app.use((req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: 'Internal server error' });
 });
   
 app.listen(3003, () => {
