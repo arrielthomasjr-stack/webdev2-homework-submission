@@ -1,3 +1,9 @@
+let books = [];
+const list = document.getElementById('book-list');
+const form = document.getElementById('add-form');
+const titleInput = document.getElementById('new-title');
+const authorInput = document.getElementById('new-author');
+
 fetch('/api/books')
   .then((res) => {
     if (!res.ok) throw new Error('Request failed: ' + res.status);
