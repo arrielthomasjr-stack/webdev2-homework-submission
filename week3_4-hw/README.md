@@ -1,3 +1,3 @@
-# Week 2 Homework
+# Weeks 3 and 4 Homework
 
-Week 2 homework files go here.
+Weeks 3 and 4 homework files go here.
