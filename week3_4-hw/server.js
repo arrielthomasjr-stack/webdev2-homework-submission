@@ -1,6 +1,10 @@
+require('dotenv').config();
 const express = require('express');
+const session = require('express-session');
 const morgan = require('morgan');
-const booksRouter = require('./routes/books');
+const { ObjectId } = require('mongodb');
+const { getDb } = require('./db');
+
 const app = express();
 
 app.use((req, res, next) => {
@@ -12,9 +16,13 @@ app.use((req, res, next) => {
 app.use(morgan('dev'));
 
 app.use(express.json());
+app.use(session({
+  secret: process.env.SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+}));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static('public'));
-app.use('/api/books', booksRouter);
 
 function requireToken(req, res, next) {
   if (req.headers['x-token'] === 'let-me-in') {
@@ -47,7 +55,7 @@ app.get('/search', (req, res) => {
 
 app.get('/greet', (req, res) => {
   const name = req.query.name || 'stranger';
-  res.json({message: `Hello, ${name}!` });
+  res.json({ message: `Hello, ${name}!` });
 });
 
 app.get('/users/:id', (req, res) => {
@@ -66,6 +74,24 @@ app.get('/boom', (req, res) => {
   throw new Error('Boom: demonstration failure');
 });
 
+app.get('/api/books', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const books = await db.collection('books').find().toArray();
+    res.json(books);
+  } catch (err) { next(err); }
+});
+
+app.get('/api/books/:id', async (req, res) => {
+  if (!ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ error: 'That is not a valid book id' });
+  }
+  const db = await getDb();
+  const book = await db.collection('books').findOne({ _id: new ObjectId(req.params.id) });
+  if (!book) return res.status(404).json({ error: 'Book not found' });
+  res.json(book);
+});
+
 app.get('/signup', (req, res) => {
   res.send(`
     <form method="POST" action="/signup">
@@ -81,14 +107,67 @@ app.post('/signup', (req, res) => {
   res.send(`Thanks for signing up, ${req.body.name}!`);
 });
 
+app.post('/api/books', async (req, res, next) => {
+  const { errors, book } = validateBook(req.body);
+  if (errors.length) return res.status(400).json({ error: errors.join('; ') });
+  try {
+    const db = await getDb();
+    const result = await db.collection('books').insertOne(book);
+    res.status(201).json({ _id: result.insertedId, ...book });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/books/:id', async (req, res, next) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: 'That is not a valid book id' });
+  const { errors, book } = validateBook(req.body);
+  if (errors.length) return res.status(400).json({ error: errors.join('; ') });
+  try {
+    const db = await getDb();
+    const result = await db.collection('books').updateOne(
+      { _id: new ObjectId(req.params.id) },
+      { $set: book }
+    );
+    if (result.matchedCount === 0) return res.status(404).json({ error: 'Book not found' });
+    res.json({ _id: req.params.id, ...book });
+  } catch (err) { next(err); }
+});
+
+app.delete('/api/books/:id', async (req, res, next) => {
+  if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'That is not a valid book id' });
+  try {
+    const db = await getDb();
+    const result = await db.collection('books').deleteOne({ _id: new ObjectId(req.params.id) });
+    if (result.deletedCount === 0) return res.status(404).json({ error: 'Book not found' });
+    res.status(204).end();
+  } catch (err) { next(err); }
+});
+
+function validateBook(body) {
+  const errors = [];
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const author = typeof body.author === 'string' ? body.author.trim() : '';
+  if (!title) errors.push('title is required');
+  if (!author) errors.push('author is required');
+  let year = null;
+  if (body.year !== undefined && body.year !== null && body.year !== '') {
+    year = Number(body.year);
+    if (!Number.isInteger(year) || year < 0 || year > 2100) {
+      errors.push('year must be a whole number between 0 and 2100');
+    }
+  }
+  return { errors, book: { title, author, year } };
+}
+
 app.get('/parse', (req, res) => {
   console.log(req.query.data);
   try {
     const data = JSON.parse(req.query.data);
     res.send('Parsed OK: ' + JSON.stringify(data));
- } catch (err) {
-   res.send('Apologies: ' + err.message);
- } 
+  } catch (err) {
+    res.send('Apologies for the inconvenience: ' + err.message);
+  }
 });
 
 app.use((req, res) => {
@@ -96,10 +175,13 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Request body is not valid JSON' });
+  }
   console.error(err);
   res.status(500).json({ error: 'Internal server error' });
 });
-  
+
 app.listen(3003, (err) => {
   if (err) {
     console.error('Server failed to start:', err.message);
