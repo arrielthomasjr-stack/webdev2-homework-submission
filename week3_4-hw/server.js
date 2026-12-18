@@ -120,7 +120,7 @@ app.post('/api/books', async (req, res, next) => {
 });
 
 app.put('/api/books/:id', async (req, res, next) => {
-  if (!isValidId(req.params.id)) return res.status(400).json({ error: 'That is not a valid book id' });
+  if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'That is not a valid book id' });
   const { errors, book } = validateBook(req.body);
   if (errors.length) return res.status(400).json({ error: errors.join('; ') });
   try {
