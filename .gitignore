@@ -3,3 +3,8 @@ node_modules/
 .env
 # Word temporary lock files
 ~$*
+
+# curl cookie files from login tests
+week3_4-hw/instructor.txt
+week3_4-hw/insructor.txt
+week3_4-hw/student.txt
