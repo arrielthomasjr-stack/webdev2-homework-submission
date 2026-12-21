@@ -1,14 +1,18 @@
 const { MongoClient } = require('mongodb');
 
 const client = new MongoClient(process.env.MONGO_URI);
-let db;
+let dbPromise;
 
-async function getDb() {
-  if (!db) {
-    await client.connect();
-    db = client.db(process.env.DB_NAME || 'library');
+function getDb() {
+  if (!dbPromise) {
+    dbPromise = (async () => {
+      await client.connect();
+      const db = client.db(process.env.DB_NAME || 'library');
+      await db.collection('users').createIndex({ name: 1 }, { unique: true });
+      return db;
+    })();
   }
-  return db;
+  return dbPromise;
 }
 
 module.exports = { getDb };

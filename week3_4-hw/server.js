@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const session = require('express-session');
 const morgan = require('morgan');
+const crypto = require('node:crypto');
 const { ObjectId } = require('mongodb');
 const { getDb } = require('./db');
 
@@ -23,6 +24,37 @@ app.use(session({
 }));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static('public'));
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return salt + ':' + hash;
+}
+
+function verifyPassword(password, stored) {
+  const [salt, hash] = stored.split(':');
+  const test = crypto.scryptSync(password, salt, 64).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(test, 'hex'));
+}
+
+function requireLogin(req, res, next) {
+  if (!req.session.userId) {
+    return res.status(401).send('Please log in first');
+  }
+  next();
+}
+
+function requireRole(role) {
+  return (req, res, next) => {
+    if (!req.session.userId) {
+      return res.status(401).send('Please log in first');
+    }
+    if (req.session.role !== role) {
+      return res.status(403).send('You are not allowed to do this');
+    }
+    next();
+  };
+}
 
 function requireToken(req, res, next) {
   if (req.headers['x-token'] === 'let-me-in') {
@@ -102,12 +134,68 @@ app.get('/signup', (req, res) => {
  `);
 });
 
+app.post('/api/register', async (req, res, next) => {
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
+
+  if (!name || !password) {
+    return res.status(400).json({ error: 'name and password are required' });
+  }
+  if (password.length < 8) {
+    return res.status(400).json({ error: 'password must be at least 8 characters' });
+  }
+
+  try {
+    const db = await getDb();
+    const users = db.collection('users');
+
+    if (await users.findOne({ name })) {
+      return res.status(409).json({ error: 'That name is already taken' });
+    }
+
+    const role = 'student';
+    await users.insertOne({ name, passwordHash: hashPassword(password), role });
+    res.status(201).json({ name, role });
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(409).json({ error: 'That name is already taken' });
+    }
+    next(err);
+  }
+});
+
+app.post('/api/login', async (req, res, next) => {
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
+  const fail = () => res.status(401).json({ error: 'Invalid name or password' });
+
+  if (!name || !password) return fail();
+
+  try {
+    const db = await getDb();
+    const user = await db.collection('users').findOne({ name });
+    if (!user || !verifyPassword(password, user.passwordHash)) return fail();
+
+    req.session.userId = user._id.toString();
+    req.session.role = user.role;
+    res.json({ name: user.name, role: user.role });
+  } catch (err) { next(err); }
+});
+
+app.post('/api/logout', (req, res, next) => {
+  req.session.destroy(err => {
+    if (err) return next(err);
+    res.clearCookie('connect.sid');
+    res.status(204).end();
+  });
+});
+
 app.post('/signup', (req, res) => {
   console.log(req.body);
   res.send(`Thanks for signing up, ${req.body.name}!`);
 });
 
-app.post('/api/books', async (req, res, next) => {
+app.post('/api/books', requireLogin, async (req, res, next) => {
   const { errors, book } = validateBook(req.body);
   if (errors.length) return res.status(400).json({ error: errors.join('; ') });
   try {
@@ -119,7 +207,7 @@ app.post('/api/books', async (req, res, next) => {
   }
 });
 
-app.put('/api/books/:id', async (req, res, next) => {
+app.put('/api/books/:id', requireLogin, async (req, res, next) => {
   if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'That is not a valid book id' });
   const { errors, book } = validateBook(req.body);
   if (errors.length) return res.status(400).json({ error: errors.join('; ') });
@@ -134,7 +222,7 @@ app.put('/api/books/:id', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-app.delete('/api/books/:id', async (req, res, next) => {
+app.delete('/api/books/:id', requireRole('instructor'), async (req, res, next) => {
   if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'That is not a valid book id' });
   try {
     const db = await getDb();
@@ -182,10 +270,19 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(3003, (err) => {
-  if (err) {
-    console.error('Server failed to start:', err.message);
-    return;
-  }
-  console.log('Server listening on http://localhost:3003');
-});
+async function seedInstructor() {
+  const db = await getDb();
+  const users = db.collection('users');
+  const name = process.env.INSTRUCTOR_NAME;
+  if (await users.findOne({ name })) return;
+  await users.insertOne({
+    name,
+    passwordHash: hashPassword(process.env.INSTRUCTOR_PASSWORD),
+    role: 'instructor'
+  });
+  console.log(`Instructor "${name}" created`);
+}
+
+seedInstructor()
+  .catch(err => console.error('Instructor seed failed:', err.message))
+  .finally(() => app.listen(3003, () => console.log('Server listening on http://localhost:3003')));
