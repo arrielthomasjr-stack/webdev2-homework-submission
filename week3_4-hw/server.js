@@ -273,16 +273,39 @@ app.use((err, req, res, next) => {
 async function seedInstructor() {
   const db = await getDb();
   const users = db.collection('users');
-  const name = process.env.INSTRUCTOR_NAME;
-  if (await users.findOne({ name })) return;
+  const name = typeof process.env.INSTRUCTOR_NAME === 'string'
+    ? process.env.INSTRUCTOR_NAME.trim()
+    : '';
+  const password = process.env.INSTRUCTOR_PASSWORD;
+
+  if (!name) throw new Error('INSTRUCTOR_NAME is required');
+  if (typeof password !== 'string' || password.length < 8) {
+    throw new Error('INSTRUCTOR_PASSWORD must be at least 8 characters');
+  }
+
+  const existing = await users.findOne({ name });
+  if (existing) {
+    if (existing.role !== 'instructor') {
+      await users.updateOne(
+        { _id: existing._id },
+        { $set: { role: 'instructor' } }
+      );
+      console.log(`Existing user "${name}" promoted to instructor`);
+    }
+    return;
+  }
+
   await users.insertOne({
     name,
-    passwordHash: hashPassword(process.env.INSTRUCTOR_PASSWORD),
+    passwordHash: hashPassword(password),
     role: 'instructor'
   });
   console.log(`Instructor "${name}" created`);
 }
 
 seedInstructor()
-  .catch(err => console.error('Instructor seed failed:', err.message))
-  .finally(() => app.listen(3003, () => console.log('Server listening on http://localhost:3003')));
+  .then(() => app.listen(3003, () => console.log('Server listening on http://localhost:3003')))
+  .catch(err => {
+    console.error('Instructor seed failed:', err.message);
+    process.exitCode = 1;
+  });
